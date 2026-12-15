@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 
 import app
 
@@ -51,11 +53,28 @@ class ValidationAndParsingTests(unittest.TestCase):
 
     def test_missing_api_key_raises_503(self) -> None:
         old_key = os.environ.pop("GEMINI_API_KEY", None)
+        old_env_file = app.ENV_FILE
         try:
+            app.ENV_FILE = Path("__nonexistent_env_file__")
             counter = app.build_default_counter(demo_mode=False)
             with self.assertRaises(app.AppError) as ctx:
                 counter(SAMPLE_PNG_BYTES, "image/png")
             self.assertEqual(ctx.exception.status_code, 503)
+        finally:
+            app.ENV_FILE = old_env_file
+            if old_key is not None:
+                os.environ["GEMINI_API_KEY"] = old_key
+
+    def test_get_gemini_api_key_reads_dotenv(self) -> None:
+        old_key = os.environ.pop("GEMINI_API_KEY", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                env_path = Path(tmpdir) / ".env"
+                env_path.write_text('# comment\nGEMINI_API_KEY="AIzaTestKey123"\n', encoding="utf-8")
+                self.assertEqual(app.get_gemini_api_key(env_path), "AIzaTestKey123")
+
+                env_path.write_text("GEMINI_API_KEY=PASTE_YOUR_GEMINI_API_KEY_HERE\n", encoding="utf-8")
+                self.assertEqual(app.get_gemini_api_key(env_path), "")
         finally:
             if old_key is not None:
                 os.environ["GEMINI_API_KEY"] = old_key

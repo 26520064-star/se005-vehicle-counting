@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+ENV_FILE = Path(__file__).resolve().parent / ".env"
 ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB limit for uploaded traffic photos
 DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
@@ -233,16 +234,35 @@ def run_demo_counter(image_bytes: bytes, mime_type: str) -> CountResult:
 CounterFn = Callable[[bytes, str], CountResult]
 
 
+def get_gemini_api_key(env_file: Path = ENV_FILE) -> str:
+    """Read GEMINI_API_KEY from environment variables or local .env file."""
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if key:
+        return key
+    if not env_file.is_file():
+        return ""
+    for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        if name.strip() == "GEMINI_API_KEY":
+            cleaned = value.strip().strip('"').strip("'")
+            if cleaned and cleaned != "PASTE_YOUR_GEMINI_API_KEY_HERE":
+                return cleaned
+    return ""
+
+
 def build_default_counter(demo_mode: bool = False) -> CounterFn:
     """Build the vehicle counting callable from runtime environment config."""
     if demo_mode:
         return run_demo_counter
 
     def _count(image_bytes: bytes, mime_type: str) -> CountResult:
-        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        api_key = get_gemini_api_key()
         if not api_key:
             raise AppError(
-                "GEMINI_API_KEY is not set. Set GEMINI_API_KEY or start with --demo to test the UI flow.",
+                "GEMINI_API_KEY is not set. Paste your key into .env or set GEMINI_API_KEY, or start with --demo.",
                 HTTPStatus.SERVICE_UNAVAILABLE,
             )
         return call_gemini_vlm(
@@ -271,7 +291,7 @@ def handle_get_request(path: str) -> tuple[int, str, bytes]:
         body = {
             "status": "ok",
             "model": os.environ.get("GEMINI_MODEL", DEFAULT_MODEL),
-            "api_key_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+            "api_key_configured": bool(get_gemini_api_key()),
         }
         return (HTTPStatus.OK, "application/json; charset=utf-8", json.dumps(body).encode("utf-8"))
 
