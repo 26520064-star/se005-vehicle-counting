@@ -207,7 +207,7 @@ def call_anthropic_vlm(
     """Call Anthropic Messages API with the traffic image and prompt."""
     payload = {
         "model": model,
-        "max_tokens": 256,
+        "max_tokens": 2048,
         "messages": [
             {
                 "role": "user",
@@ -241,7 +241,7 @@ def call_anthropic_vlm(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             body = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")

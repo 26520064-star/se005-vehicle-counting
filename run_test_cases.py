@@ -61,7 +61,10 @@ def main() -> None:
         actual = f"Cars: {result.cars}, Motorcycles: {result.motorcycles} (Total: {result.total})"
         if result.demo_mode:
             actual = f"[DEMO] {actual}"
-        notes = result.notes.replace("|", "/")
+        token_note = ""
+        if result.input_tokens is not None and result.output_tokens is not None:
+            token_note = f" [{result.input_tokens} in / {result.output_tokens} out tokens]"
+        notes = result.notes.replace("|", "/") + token_note
         print(f"| {case_num} | `sample_images/{filename}` | {expected} | {actual} | {notes} |")
 
 
