@@ -1,0 +1,124 @@
+"""Unit and route-dispatch tests for the Vehicle Counting web app."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import unittest
+
+import app
+
+# Minimal 1x1 valid PNG bytes for upload validation tests.
+SAMPLE_PNG_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+SAMPLE_PNG_B64 = base64.b64encode(SAMPLE_PNG_BYTES).decode("ascii")
+
+
+class ValidationAndParsingTests(unittest.TestCase):
+    def test_validate_image_payload_accepts_valid_png(self) -> None:
+        raw = app.validate_image_payload(SAMPLE_PNG_B64, "image/png")
+        self.assertEqual(raw, SAMPLE_PNG_BYTES)
+
+    def test_validate_image_payload_strips_data_url_prefix(self) -> None:
+        data_url = f"data:image/png;base64,{SAMPLE_PNG_B64}"
+        raw = app.validate_image_payload(data_url, "image/png")
+        self.assertEqual(raw, SAMPLE_PNG_BYTES)
+
+    def test_validate_image_payload_rejects_unsupported_mime(self) -> None:
+        with self.assertRaises(app.AppError) as ctx:
+            app.validate_image_payload(SAMPLE_PNG_B64, "image/gif")
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_validate_image_payload_rejects_invalid_base64(self) -> None:
+        with self.assertRaises(app.AppError):
+            app.validate_image_payload("not-valid-base64!!!", "image/jpeg")
+
+    def test_parse_vlm_json_clean_and_fenced(self) -> None:
+        fenced = '```json\n{"cars": 4, "motorcycles": 7, "notes": "Busy intersection."}\n```'
+        result = app.parse_vlm_json(fenced, model_name="gemini-2.5-flash")
+        self.assertEqual(result.cars, 4)
+        self.assertEqual(result.motorcycles, 7)
+        self.assertEqual(result.total, 11)
+        self.assertEqual(result.notes, "Busy intersection.")
+
+    def test_parse_vlm_json_rejects_negative_or_bool(self) -> None:
+        with self.assertRaises(app.AppError):
+            app.parse_vlm_json('{"cars": -1, "motorcycles": 2}', model_name="m")
+        with self.assertRaises(app.AppError):
+            app.parse_vlm_json('{"cars": true, "motorcycles": 2}', model_name="m")
+
+    def test_missing_api_key_raises_503(self) -> None:
+        old_key = os.environ.pop("GEMINI_API_KEY", None)
+        try:
+            counter = app.build_default_counter(demo_mode=False)
+            with self.assertRaises(app.AppError) as ctx:
+                counter(SAMPLE_PNG_BYTES, "image/png")
+            self.assertEqual(ctx.exception.status_code, 503)
+        finally:
+            if old_key is not None:
+                os.environ["GEMINI_API_KEY"] = old_key
+
+
+class RouteDispatchTests(unittest.TestCase):
+    def test_get_routes(self) -> None:
+        status, ctype, html_bytes = app.handle_get_request("/")
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", ctype)
+        self.assertIn("Vehicle Counting", html_bytes.decode("utf-8"))
+
+        status, _, health_bytes = app.handle_get_request("/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(health_bytes)["status"], "ok")
+
+        status, _, prompt_bytes = app.handle_get_request("/api/prompt")
+        self.assertEqual(status, 200)
+        self.assertIn("motorcycles", json.loads(prompt_bytes)["prompt"])
+
+        status, _, _ = app.handle_get_request("/unknown")
+        self.assertEqual(status, 404)
+
+    def test_post_count_with_mock_and_demo_mode(self) -> None:
+        def fake_counter(image_bytes: bytes, mime_type: str) -> app.CountResult:
+            self.assertEqual(image_bytes, SAMPLE_PNG_BYTES)
+            self.assertEqual(mime_type, "image/png")
+            return app.CountResult(
+                cars=3,
+                motorcycles=5,
+                total=8,
+                notes="3 cars and 5 motorcycles detected.",
+                model="test-mock-vlm",
+                demo_mode=False,
+            )
+
+        payload = json.dumps({"image_base64": SAMPLE_PNG_B64, "mime_type": "image/png"}).encode(
+            "utf-8"
+        )
+        status, resp_bytes = app.handle_post_request("/api/count", payload, fake_counter)
+        self.assertEqual(status, 200)
+        body = json.loads(resp_bytes)
+        self.assertEqual(body["cars"], 3)
+        self.assertEqual(body["motorcycles"], 5)
+        self.assertEqual(body["total"], 8)
+
+        demo_counter = app.build_default_counter(demo_mode=True)
+        status, demo_bytes = app.handle_post_request("/api/count", payload, demo_counter)
+        self.assertEqual(status, 200)
+        demo_body = json.loads(demo_bytes)
+        self.assertTrue(demo_body["demo_mode"])
+        self.assertEqual(demo_body["total"], demo_body["cars"] + demo_body["motorcycles"])
+
+    def test_post_count_rejects_bad_inputs(self) -> None:
+        demo_counter = app.build_default_counter(demo_mode=True)
+
+        status, _ = app.handle_post_request("/api/count", b"{not-json", demo_counter)
+        self.assertEqual(status, 400)
+
+        bad_payload = json.dumps({"image_base64": "bad!", "mime_type": "image/png"}).encode("utf-8")
+        status, _ = app.handle_post_request("/api/count", bad_payload, demo_counter)
+        self.assertEqual(status, 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,395 @@
+"""Vehicle Counting Web App (SE005 Final Project).
+
+A minimal single-screen web application that accepts a traffic photo,
+sends it to a Vision-Language Model (Gemini API) with a structured prompt,
+and returns the counted number of cars and motorcycles.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
+MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB limit for uploaded traffic photos
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+
+# Prompt shown and explained in the SE005 report & presentation (Slide 3).
+VEHICLE_COUNT_PROMPT = """You are a traffic image analyzer.
+Inspect the provided traffic photo and count ONLY clearly visible vehicles in two categories:
+1. "cars": passenger cars, sedans, SUVs, vans, taxis, and pickup trucks.
+2. "motorcycles": motorcycles, motorbikes, and scooters.
+
+Do NOT count bicycles, pedestrians, buses, or large trucks unless they are pickup trucks/vans.
+If a vehicle is too blurry or far away to identify reliably, exclude it.
+
+Return ONLY valid JSON with this exact schema (no markdown fences, no extra text):
+{"cars": <non-negative integer>, "motorcycles": <non-negative integer>, "notes": "<short 1-sentence observation>"}
+"""
+
+
+@dataclass(frozen=True)
+class CountResult:
+    """Structured vehicle counting response returned to the frontend."""
+
+    cars: int
+    motorcycles: int
+    total: int
+    notes: str
+    model: str
+    demo_mode: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "cars": self.cars,
+            "motorcycles": self.motorcycles,
+            "total": self.total,
+            "notes": self.notes,
+            "model": self.model,
+            "demo_mode": self.demo_mode,
+        }
+
+
+class AppError(Exception):
+    """Domain error mapped to an HTTP status code and user-friendly message."""
+
+    def __init__(self, message: str, status_code: int = HTTPStatus.BAD_REQUEST) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+def validate_image_payload(image_base64: str, mime_type: str) -> bytes:
+    """Validate uploaded image mime type, base64 encoding, and byte size."""
+    if mime_type not in ALLOWED_MIME_TYPES:
+        allowed = ", ".join(sorted(ALLOWED_MIME_TYPES))
+        raise AppError(f"Unsupported image type '{mime_type}'. Allowed: {allowed}.")
+
+    if not image_base64 or not isinstance(image_base64, str):
+        raise AppError("Missing image data. Please upload a traffic photo.")
+
+    # Strip data URL prefix if caller included one (e.g. "data:image/jpeg;base64,...")
+    if "," in image_base64 and image_base64.lstrip().startswith("data:"):
+        image_base64 = image_base64.split(",", 1)[1]
+
+    try:
+        raw_bytes = base64.b64decode(image_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise AppError("Invalid base64 image data.") from exc
+
+    if not raw_bytes:
+        raise AppError("Uploaded image is empty.")
+    if len(raw_bytes) > MAX_IMAGE_BYTES:
+        raise AppError("Image is too large (max 8 MB).")
+
+    return raw_bytes
+
+
+def parse_vlm_json(raw_text: str, model_name: str) -> CountResult:
+    """Extract and validate vehicle counts from the VLM text output."""
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if not match:
+            raise AppError(
+                "Model returned an unreadable response. Please try another photo.",
+                HTTPStatus.BAD_GATEWAY,
+            )
+        try:
+            data = json.loads(match.group(0))
+        except json.JSONDecodeError as exc:
+            raise AppError(
+                "Model response was not valid JSON.",
+                HTTPStatus.BAD_GATEWAY,
+            ) from exc
+
+    if not isinstance(data, dict):
+        raise AppError("Model response JSON must be an object.", HTTPStatus.BAD_GATEWAY)
+
+    cars = _parse_non_negative_int(data.get("cars"), "cars")
+    motorcycles = _parse_non_negative_int(data.get("motorcycles"), "motorcycles")
+    notes = str(data.get("notes", "")).strip() or "Count completed."
+
+    return CountResult(
+        cars=cars,
+        motorcycles=motorcycles,
+        total=cars + motorcycles,
+        notes=notes,
+        model=model_name,
+        demo_mode=False,
+    )
+
+
+def _parse_non_negative_int(value: Any, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise AppError(
+            f"Model returned an invalid '{field_name}' count.",
+            HTTPStatus.BAD_GATEWAY,
+        )
+    return value
+
+
+def call_gemini_vlm(
+    image_bytes: bytes,
+    mime_type: str,
+    api_key: str,
+    model: str = DEFAULT_MODEL,
+) -> CountResult:
+    """Call Gemini generateContent REST API with the traffic image and prompt."""
+    endpoint = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
+        f":generateContent?key={api_key}"
+    )
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": VEHICLE_COUNT_PROMPT},
+                    {
+                        "inline_data": {
+                            "mime_type": mime_type,
+                            "data": base64.b64encode(image_bytes).decode("ascii"),
+                        }
+                    },
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise AppError(
+            f"Gemini API error (HTTP {exc.code}): {detail[:200]}",
+            HTTPStatus.BAD_GATEWAY,
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise AppError(
+            f"Could not reach Gemini API: {exc.reason}",
+            HTTPStatus.BAD_GATEWAY,
+        ) from exc
+
+    try:
+        text = body["candidates"][0]["content"]["parts"][0]["text"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise AppError(
+            "Unexpected Gemini API response structure.",
+            HTTPStatus.BAD_GATEWAY,
+        ) from exc
+
+    return parse_vlm_json(text, model_name=model)
+
+
+def run_demo_counter(image_bytes: bytes, mime_type: str) -> CountResult:
+    """Explicit offline demo mode used only when --demo / DEMO_MODE=1 is set."""
+    # Deterministic placeholder counts derived from image size so UI flow can be
+    # verified without an API key; clearly flagged with demo_mode=True.
+    cars = (len(image_bytes) % 5) + 1
+    motorcycles = (len(image_bytes) % 7) + 2
+    return CountResult(
+        cars=cars,
+        motorcycles=motorcycles,
+        total=cars + motorcycles,
+        notes=(
+            f"Demo mode active ({mime_type}, {len(image_bytes)} bytes). "
+            "Set GEMINI_API_KEY for real AI counting."
+        ),
+        model="demo-offline-placeholder",
+        demo_mode=True,
+    )
+
+
+CounterFn = Callable[[bytes, str], CountResult]
+
+
+def build_default_counter(demo_mode: bool = False) -> CounterFn:
+    """Build the vehicle counting callable from runtime environment config."""
+    if demo_mode:
+        return run_demo_counter
+
+    def _count(image_bytes: bytes, mime_type: str) -> CountResult:
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not api_key:
+            raise AppError(
+                "GEMINI_API_KEY is not set. Set GEMINI_API_KEY or start with --demo to test the UI flow.",
+                HTTPStatus.SERVICE_UNAVAILABLE,
+            )
+        return call_gemini_vlm(
+            image_bytes=image_bytes,
+            mime_type=mime_type,
+            api_key=api_key,
+            model=os.environ.get("GEMINI_MODEL", DEFAULT_MODEL),
+        )
+
+    return _count
+
+
+def handle_get_request(path: str) -> tuple[int, str, bytes]:
+    """Handle GET routes and return (status_code, content_type, body_bytes)."""
+    if path == "/" or path == "/index.html":
+        file_path = STATIC_DIR / "index.html"
+        if not file_path.is_file():
+            return (
+                HTTPStatus.NOT_FOUND,
+                "application/json; charset=utf-8",
+                json.dumps({"error": "Missing index.html"}).encode("utf-8"),
+            )
+        return (HTTPStatus.OK, "text/html; charset=utf-8", file_path.read_bytes())
+
+    if path == "/health":
+        body = {
+            "status": "ok",
+            "model": os.environ.get("GEMINI_MODEL", DEFAULT_MODEL),
+            "api_key_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        }
+        return (HTTPStatus.OK, "application/json; charset=utf-8", json.dumps(body).encode("utf-8"))
+
+    if path == "/api/prompt":
+        body = {"prompt": VEHICLE_COUNT_PROMPT}
+        return (HTTPStatus.OK, "application/json; charset=utf-8", json.dumps(body).encode("utf-8"))
+
+    return (
+        HTTPStatus.NOT_FOUND,
+        "application/json; charset=utf-8",
+        json.dumps({"error": "Not found"}).encode("utf-8"),
+    )
+
+
+def handle_post_request(path: str, raw_body: bytes, counter_fn: CounterFn) -> tuple[int, bytes]:
+    """Handle POST routes and return (status_code, json_body_bytes)."""
+    if path != "/api/count":
+        return (HTTPStatus.NOT_FOUND, json.dumps({"error": "Not found"}).encode("utf-8"))
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return (
+            HTTPStatus.BAD_REQUEST,
+            json.dumps({"error": "Request body must be valid JSON."}).encode("utf-8"),
+        )
+
+    if not isinstance(payload, dict):
+        return (
+            HTTPStatus.BAD_REQUEST,
+            json.dumps({"error": "JSON body must be an object."}).encode("utf-8"),
+        )
+
+    try:
+        image_bytes = validate_image_payload(
+            payload.get("image_base64", ""),
+            payload.get("mime_type", ""),
+        )
+        result = counter_fn(image_bytes, payload["mime_type"])
+    except AppError as exc:
+        return (exc.status_code, json.dumps({"error": exc.message}).encode("utf-8"))
+
+    return (HTTPStatus.OK, json.dumps(result.to_dict()).encode("utf-8"))
+
+
+def make_handler(counter_fn: CounterFn) -> type[BaseHTTPRequestHandler]:
+    """Create an HTTP request handler bound to a specific counter function."""
+
+    class VehicleCountingHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            status, content_type, data = handle_get_request(self.path)
+            self._write_response(status, content_type, data)
+
+        def do_POST(self) -> None:
+            try:
+                content_length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length header."})
+                return
+
+            if content_length <= 0 or content_length > MAX_IMAGE_BYTES * 2:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": "Request body is empty or exceeds size limit."},
+                )
+                return
+
+            raw_body = self.rfile.read(content_length)
+            status, data = handle_post_request(self.path, raw_body, counter_fn)
+            self._write_response(status, "application/json; charset=utf-8", data)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            # Keep server logs concise during classroom demos and tests.
+            sys.stderr.write(f"[http] {self.address_string()} - {format % args}\n")
+
+        def _send_json(self, status: int, body: dict[str, Any]) -> None:
+            self._write_response(
+                status,
+                "application/json; charset=utf-8",
+                json.dumps(body).encode("utf-8"),
+            )
+
+        def _write_response(self, status: int, content_type: str, data: bytes) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    return VehicleCountingHandler
+
+
+def create_server(
+    host: str = "0.0.0.0",
+    port: int = 8000,
+    demo_mode: bool = False,
+    counter_fn: CounterFn | None = None,
+) -> ThreadingHTTPServer:
+    """Create and return an HTTP server instance without starting the loop."""
+    fn = counter_fn if counter_fn is not None else build_default_counter(demo_mode=demo_mode)
+    return ThreadingHTTPServer((host, port), make_handler(fn))
+
+
+def main() -> None:
+    host = os.environ.get("HOST", "0.0.0.0")
+    port = int(os.environ.get("PORT", "8000"))
+    demo_mode = "--demo" in sys.argv or os.environ.get("DEMO_MODE") == "1"
+
+    server = create_server(host=host, port=port, demo_mode=demo_mode)
+    mode_label = "DEMO MODE (placeholder)" if demo_mode else f"GEMINI VLM ({DEFAULT_MODEL})"
+    print(f"Vehicle Counting Web App running at http://localhost:{port} [{mode_label}]")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down server...")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

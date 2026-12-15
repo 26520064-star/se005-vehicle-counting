@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vehicle Counting — SE005 Final Project</title>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --text: #132238;
+      --muted: #5b6b82;
+      --accent: #0f766e;
+      --accent-hover: #0d5f59;
+      --border: #dce4ef;
+      --warn-bg: #fff8e1;
+      --warn-border: #f59e0b;
+      --err-bg: #fef2f2;
+      --err-border: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 28px 16px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 720px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 10px 30px rgba(19, 34, 56, 0.06);
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent);
+      background: #e6f4f1;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 26px;
+    }
+
+    .subtitle {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    .upload-box {
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      text-align: center;
+      background: #fafcff;
+      transition: border-color 0.2s;
+    }
+
+    .upload-box.has-file {
+      border-color: var(--accent);
+    }
+
+    input[type="file"] {
+      display: block;
+      margin: 0 auto 12px;
+      max-width: 100%;
+    }
+
+    .preview-wrap {
+      margin-top: 14px;
+      display: none;
+    }
+
+    .preview-wrap img {
+      max-width: 100%;
+      max-height: 320px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      object-fit: contain;
+    }
+
+    .actions {
+      margin-top: 18px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 12px 22px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .status {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .alert {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 14px;
+      display: none;
+    }
+
+    .alert.error {
+      background: var(--err-bg);
+      border: 1px solid var(--err-border);
+      color: #991b1b;
+    }
+
+    .alert.demo {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: #92400e;
+    }
+
+    .results {
+      margin-top: 22px;
+      display: none;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+
+    .stat {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+
+    .stat-label {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .stat-value {
+      font-size: 32px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .notes {
+      margin-top: 12px;
+      font-size: 14px;
+      color: var(--muted);
+      background: #f8fafc;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+
+    details {
+      margin-top: 22px;
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    pre {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 12px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    @media (max-width: 540px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <span class="badge">SE005 Final Project • Topic #3</span>
+    <h1>Vehicle Counting</h1>
+    <p class="subtitle">Upload one traffic photo and click <strong>Count Vehicles</strong> to estimate the number of cars and motorcycles.</p>
+
+    <section class="upload-box" id="uploadBox">
+      <input type="file" id="imageInput" accept="image/jpeg,image/png,image/webp" />
+      <div style="font-size: 13px; color: var(--muted);">Supported formats: JPG, PNG, WebP (max 8 MB)</div>
+      <div class="preview-wrap" id="previewWrap">
+        <img id="previewImg" alt="Traffic photo preview" />
+      </div>
+    </section>
+
+    <div class="actions">
+      <button id="countBtn" disabled>Count Vehicles</button>
+      <span class="status" id="statusText">Choose a traffic photo to begin.</span>
+    </div>
+
+    <div class="alert error" id="errorBox"></div>
+    <div class="alert demo" id="demoBox">
+      <strong>Demo Mode:</strong> Running with placeholder counts because <code>--demo</code> is enabled. Set <code>GEMINI_API_KEY</code> for real VLM predictions.
+    </div>
+
+    <section class="results" id="resultsSection">
+      <div class="grid">
+        <div class="stat">
+          <div class="stat-label">Cars</div>
+          <div class="stat-value" id="carsCount">-</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Motorcycles</div>
+          <div class="stat-value" id="motorcyclesCount">-</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Total Vehicles</div>
+          <div class="stat-value" id="totalCount">-</div>
+        </div>
+      </div>
+      <div class="notes" id="notesBox"></div>
+    </section>
+
+    <details>
+      <summary>How it works &amp; VLM Prompt (for demo explanation)</summary>
+      <p><strong>Flow:</strong> User uploads 1 traffic photo &rarr; Backend sends image + prompt below to Gemini VLM &rarr; App parses JSON and displays counts.</p>
+      <pre id="promptBox">Loading prompt...</pre>
+    </details>
+  </main>
+
+  <script>
+    const imageInput = document.getElementById("imageInput");
+    const uploadBox = document.getElementById("uploadBox");
+    const previewWrap = document.getElementById("previewWrap");
+    const previewImg = document.getElementById("previewImg");
+    const countBtn = document.getElementById("countBtn");
+    const statusText = document.getElementById("statusText");
+    const errorBox = document.getElementById("errorBox");
+    const demoBox = document.getElementById("demoBox");
+    const resultsSection = document.getElementById("resultsSection");
+    const carsCount = document.getElementById("carsCount");
+    const motorcyclesCount = document.getElementById("motorcyclesCount");
+    const totalCount = document.getElementById("totalCount");
+    const notesBox = document.getElementById("notesBox");
+    const promptBox = document.getElementById("promptBox");
+
+    let selectedBase64 = null;
+    let selectedMime = null;
+
+    fetch("/api/prompt")
+      .then((res) => res.json())
+      .then((data) => { promptBox.textContent = data.prompt || ""; })
+      .catch(() => { promptBox.textContent = "Unable to load prompt."; });
+
+    imageInput.addEventListener("change", () => {
+      errorBox.style.display = "none";
+      resultsSection.style.display = "none";
+      demoBox.style.display = "none";
+
+      const file = imageInput.files[0];
+      if (!file) {
+        selectedBase64 = null;
+        selectedMime = null;
+        countBtn.disabled = true;
+        uploadBox.classList.remove("has-file");
+        previewWrap.style.display = "none";
+        statusText.textContent = "Choose a traffic photo to begin.";
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result;
+        previewImg.src = dataUrl;
+        previewWrap.style.display = "block";
+        uploadBox.classList.add("has-file");
+
+        const parts = String(dataUrl).split(",", 2);
+        selectedBase64 = parts[1];
+        selectedMime = file.type || "image/jpeg";
+        countBtn.disabled = false;
+        statusText.textContent = `Ready: ${file.name}`;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    countBtn.addEventListener("click", async () => {
+      if (!selectedBase64) return;
+
+      countBtn.disabled = true;
+      errorBox.style.display = "none";
+      demoBox.style.display = "none";
+      statusText.textContent = "Analyzing traffic photo...";
+
+      try {
+        const response = await fetch("/api/count", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            image_base64: selectedBase64,
+            mime_type: selectedMime,
+          }),
+        });
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || "Request failed.");
+        }
+
+        carsCount.textContent = data.cars;
+        motorcyclesCount.textContent = data.motorcycles;
+        totalCount.textContent = data.total;
+        notesBox.textContent = `Model: ${data.model} — ${data.notes}`;
+        resultsSection.style.display = "block";
+
+        if (data.demo_mode) {
+          demoBox.style.display = "block";
+        }
+        statusText.textContent = "Done.";
+      } catch (err) {
+        errorBox.textContent = err.message;
+        errorBox.style.display = "block";
+        statusText.textContent = "Error.";
+      } finally {
+        countBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

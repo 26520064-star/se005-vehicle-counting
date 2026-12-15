@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.git/
+tests/
+sample_images/
+run_test_cases.py
+REPORT_TEMPLATE.md
+.env
