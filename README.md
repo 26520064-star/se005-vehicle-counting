@@ -7,8 +7,8 @@ A simple single-screen AI-powered web application that counts **cars** and **mot
 - **Intended User:** Traffic monitors, students, or urban planners who want a quick vehicle count from one uploaded traffic photo.
 
 ## 2. Input, Model (Prompt), and Output
-- **Input:** One traffic photo (`.jpg`, `.png`, or `.webp`, max 8 MB).
-- **Model:** Pretrained Vision-Language Model (Gemini API, default `gemini-2.5-flash`).
+- **Input:** One traffic photo (`.jpg`, `.png`, or `.webp`, max 5 MB).
+- **Model:** Pretrained Vision-Language Model (Anthropic Claude Messages API, default `claude-haiku-5-5`).
 - **Prompt Instruction:** Instructs the VLM to act as a traffic image analyzer, count only clearly visible `cars` (sedans, SUVs, vans, taxis, pickup trucks) and `motorcycles` (motorbikes, scooters), ignore pedestrians/bicycles/large buses, and return strict JSON:
   `{"cars": <int>, "motorcycles": <int>, "notes": "<1-sentence observation>"}`.
 - **Output:** Number of cars, number of motorcycles, total vehicles, and a brief observation note.
@@ -21,7 +21,7 @@ A simple single-screen AI-powered web application that counts **cars** and **mot
 [Browser sends base64 image to POST /api/count]
         │
         ▼
-[Backend validates image & calls Gemini VLM with Prompt]
+[Backend validates image & calls Anthropic Claude Haiku 5.5 with Prompt]
         │
         ▼
 [Backend parses JSON -> returns {cars, motorcycles, total, notes}]
@@ -32,12 +32,13 @@ A simple single-screen AI-powered web application that counts **cars** and **mot
 
 ## 4. Run Locally (Python 3.11+)
 
-### Option A: With real Gemini API key
+### Option A: With real Anthropic API key
 Windows PowerShell:
 ```powershell
-$env:GEMINI_API_KEY="YOUR_API_KEY"
+$env:ANTHROPIC_API_KEY="YOUR_API_KEY"
 python app.py
 ```
+*(Or paste `ANTHROPIC_API_KEY=...` into a local `.env` file.)*
 Then open http://localhost:8000
 
 ### Option B: Quick UI test without API key (Demo Mode)
@@ -55,7 +56,7 @@ docker build -t vehicle-counting-app .
 
 Run container with your API key:
 ```powershell
-docker run --rm -p 8000:8000 -e GEMINI_API_KEY="YOUR_API_KEY" vehicle-counting-app
+docker run --rm -p 8000:8000 -e ANTHROPIC_API_KEY="YOUR_API_KEY" vehicle-counting-app
 ```
 
 Or run in Demo Mode inside Docker:
@@ -70,6 +71,6 @@ python -m unittest discover -s tests -v
 
 Run the 3 sample traffic photos in `sample_images/` (for your SE005 report table):
 ```powershell
-$env:GEMINI_API_KEY="YOUR_API_KEY"
+$env:ANTHROPIC_API_KEY="YOUR_API_KEY"
 python run_test_cases.py
 ```

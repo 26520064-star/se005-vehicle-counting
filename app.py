@@ -1,7 +1,7 @@
 """Vehicle Counting Web App (SE005 Final Project).
 
 A minimal single-screen web application that accepts a traffic photo,
-sends it to a Vision-Language Model (Gemini API) with a structured prompt,
+sends it to Anthropic Claude Vision (claude-haiku-5-5) with a structured prompt,
 and returns the counted number of cars and motorcycles.
 """
 
@@ -24,8 +24,10 @@ from typing import Any, Callable
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 ENV_FILE = Path(__file__).resolve().parent / ".env"
 ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
-MAX_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MB limit for uploaded traffic photos
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB limit (Anthropic image API limit)
+DEFAULT_MODEL = "claude-haiku-5-5"
+ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_VERSION = "2023-06-01"
 
 # Prompt shown and explained in the SE005 report & presentation (Slide 3).
 VEHICLE_COUNT_PROMPT = """You are a traffic image analyzer.
@@ -51,9 +53,11 @@ class CountResult:
     notes: str
     model: str
     demo_mode: bool = False
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "cars": self.cars,
             "motorcycles": self.motorcycles,
             "total": self.total,
@@ -61,6 +65,11 @@ class CountResult:
             "model": self.model,
             "demo_mode": self.demo_mode,
         }
+        if self.input_tokens is not None:
+            data["input_tokens"] = self.input_tokens
+        if self.output_tokens is not None:
+            data["output_tokens"] = self.output_tokens
+        return data
 
 
 class AppError(Exception):
@@ -70,6 +79,40 @@ class AppError(Exception):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+
+
+def _read_dotenv_value(var_name: str, env_file: Path = ENV_FILE) -> str:
+    """Read a single key from a local .env file if present."""
+    if not env_file.is_file():
+        return ""
+    for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        if name.strip() == var_name:
+            return value.strip().strip('"').strip("'")
+    return ""
+
+
+def get_anthropic_api_key(env_file: Path = ENV_FILE) -> str:
+    """Read ANTHROPIC_API_KEY from environment variables or local .env file."""
+    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if key:
+        return key
+    cleaned = _read_dotenv_value("ANTHROPIC_API_KEY", env_file=env_file)
+    if cleaned and cleaned != "PASTE_YOUR_ANTHROPIC_API_KEY_HERE":
+        return cleaned
+    return ""
+
+
+def get_anthropic_model(env_file: Path = ENV_FILE) -> str:
+    """Read ANTHROPIC_MODEL from environment variables, .env, or default."""
+    model = os.environ.get("ANTHROPIC_MODEL", "").strip()
+    if model:
+        return model
+    dotenv_model = _read_dotenv_value("ANTHROPIC_MODEL", env_file=env_file)
+    return dotenv_model or DEFAULT_MODEL
 
 
 def validate_image_payload(image_base64: str, mime_type: str) -> bytes:
@@ -93,12 +136,17 @@ def validate_image_payload(image_base64: str, mime_type: str) -> bytes:
     if not raw_bytes:
         raise AppError("Uploaded image is empty.")
     if len(raw_bytes) > MAX_IMAGE_BYTES:
-        raise AppError("Image is too large (max 8 MB).")
+        raise AppError("Image is too large (max 5 MB).")
 
     return raw_bytes
 
 
-def parse_vlm_json(raw_text: str, model_name: str) -> CountResult:
+def parse_vlm_json(
+    raw_text: str,
+    model_name: str,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+) -> CountResult:
     """Extract and validate vehicle counts from the VLM text output."""
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
@@ -136,6 +184,8 @@ def parse_vlm_json(raw_text: str, model_name: str) -> CountResult:
         notes=notes,
         model=model_name,
         demo_mode=False,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
     )
 
 
@@ -148,41 +198,45 @@ def _parse_non_negative_int(value: Any, field_name: str) -> int:
     return value
 
 
-def call_gemini_vlm(
+def call_anthropic_vlm(
     image_bytes: bytes,
     mime_type: str,
     api_key: str,
     model: str = DEFAULT_MODEL,
 ) -> CountResult:
-    """Call Gemini generateContent REST API with the traffic image and prompt."""
-    endpoint = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
-        f":generateContent?key={api_key}"
-    )
+    """Call Anthropic Messages API with the traffic image and prompt."""
     payload = {
-        "contents": [
+        "model": model,
+        "max_tokens": 256,
+        "messages": [
             {
-                "parts": [
-                    {"text": VEHICLE_COUNT_PROMPT},
+                "role": "user",
+                "content": [
                     {
-                        "inline_data": {
-                            "mime_type": mime_type,
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": mime_type,
                             "data": base64.b64encode(image_bytes).decode("ascii"),
-                        }
+                        },
                     },
-                ]
+                    {
+                        "type": "text",
+                        "text": VEHICLE_COUNT_PROMPT,
+                    },
+                ],
             }
         ],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-        },
     }
 
     req = urllib.request.Request(
-        endpoint,
+        ANTHROPIC_API_URL,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "x-api-key": api_key,
+            "anthropic-version": ANTHROPIC_VERSION,
+            "content-type": "application/json",
+        },
         method="POST",
     )
 
@@ -192,30 +246,45 @@ def call_gemini_vlm(
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise AppError(
-            f"Gemini API error (HTTP {exc.code}): {detail[:200]}",
+            f"Anthropic API error (HTTP {exc.code}): {detail[:250]}",
             HTTPStatus.BAD_GATEWAY,
         ) from exc
     except urllib.error.URLError as exc:
         raise AppError(
-            f"Could not reach Gemini API: {exc.reason}",
+            f"Could not reach Anthropic API: {exc.reason}",
             HTTPStatus.BAD_GATEWAY,
         ) from exc
 
-    try:
-        text = body["candidates"][0]["content"]["parts"][0]["text"]
-    except (KeyError, IndexError, TypeError) as exc:
+    content_blocks = body.get("content")
+    if not isinstance(content_blocks, list):
         raise AppError(
-            "Unexpected Gemini API response structure.",
+            "Unexpected Anthropic API response structure.",
             HTTPStatus.BAD_GATEWAY,
-        ) from exc
+        )
 
-    return parse_vlm_json(text, model_name=model)
+    text_parts = [
+        block.get("text", "")
+        for block in content_blocks
+        if isinstance(block, dict) and block.get("type") == "text"
+    ]
+    text = "\n".join(part for part in text_parts if part).strip()
+    if not text:
+        raise AppError(
+            "Anthropic API returned no text content.",
+            HTTPStatus.BAD_GATEWAY,
+        )
+
+    usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+    return parse_vlm_json(
+        text,
+        model_name=body.get("model", model),
+        input_tokens=usage.get("input_tokens"),
+        output_tokens=usage.get("output_tokens"),
+    )
 
 
 def run_demo_counter(image_bytes: bytes, mime_type: str) -> CountResult:
     """Explicit offline demo mode used only when --demo / DEMO_MODE=1 is set."""
-    # Deterministic placeholder counts derived from image size so UI flow can be
-    # verified without an API key; clearly flagged with demo_mode=True.
     cars = (len(image_bytes) % 5) + 1
     motorcycles = (len(image_bytes) % 7) + 2
     return CountResult(
@@ -224,7 +293,7 @@ def run_demo_counter(image_bytes: bytes, mime_type: str) -> CountResult:
         total=cars + motorcycles,
         notes=(
             f"Demo mode active ({mime_type}, {len(image_bytes)} bytes). "
-            "Set GEMINI_API_KEY for real AI counting."
+            "Set ANTHROPIC_API_KEY for real AI counting."
         ),
         model="demo-offline-placeholder",
         demo_mode=True,
@@ -234,42 +303,23 @@ def run_demo_counter(image_bytes: bytes, mime_type: str) -> CountResult:
 CounterFn = Callable[[bytes, str], CountResult]
 
 
-def get_gemini_api_key(env_file: Path = ENV_FILE) -> str:
-    """Read GEMINI_API_KEY from environment variables or local .env file."""
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if key:
-        return key
-    if not env_file.is_file():
-        return ""
-    for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, value = line.split("=", 1)
-        if name.strip() == "GEMINI_API_KEY":
-            cleaned = value.strip().strip('"').strip("'")
-            if cleaned and cleaned != "PASTE_YOUR_GEMINI_API_KEY_HERE":
-                return cleaned
-    return ""
-
-
 def build_default_counter(demo_mode: bool = False) -> CounterFn:
     """Build the vehicle counting callable from runtime environment config."""
     if demo_mode:
         return run_demo_counter
 
     def _count(image_bytes: bytes, mime_type: str) -> CountResult:
-        api_key = get_gemini_api_key()
+        api_key = get_anthropic_api_key()
         if not api_key:
             raise AppError(
-                "GEMINI_API_KEY is not set. Paste your key into .env or set GEMINI_API_KEY, or start with --demo.",
+                "ANTHROPIC_API_KEY is not set. Paste your key into .env or set ANTHROPIC_API_KEY, or start with --demo.",
                 HTTPStatus.SERVICE_UNAVAILABLE,
             )
-        return call_gemini_vlm(
+        return call_anthropic_vlm(
             image_bytes=image_bytes,
             mime_type=mime_type,
             api_key=api_key,
-            model=os.environ.get("GEMINI_MODEL", DEFAULT_MODEL),
+            model=get_anthropic_model(),
         )
 
     return _count
@@ -290,8 +340,8 @@ def handle_get_request(path: str) -> tuple[int, str, bytes]:
     if path == "/health":
         body = {
             "status": "ok",
-            "model": os.environ.get("GEMINI_MODEL", DEFAULT_MODEL),
-            "api_key_configured": bool(get_gemini_api_key()),
+            "model": get_anthropic_model(),
+            "api_key_configured": bool(get_anthropic_api_key()),
         }
         return (HTTPStatus.OK, "application/json; charset=utf-8", json.dumps(body).encode("utf-8"))
 
@@ -364,7 +414,6 @@ def make_handler(counter_fn: CounterFn) -> type[BaseHTTPRequestHandler]:
             self._write_response(status, "application/json; charset=utf-8", data)
 
         def log_message(self, format: str, *args: Any) -> None:
-            # Keep server logs concise during classroom demos and tests.
             sys.stderr.write(f"[http] {self.address_string()} - {format % args}\n")
 
         def _send_json(self, status: int, body: dict[str, Any]) -> None:
@@ -401,7 +450,11 @@ def main() -> None:
     demo_mode = "--demo" in sys.argv or os.environ.get("DEMO_MODE") == "1"
 
     server = create_server(host=host, port=port, demo_mode=demo_mode)
-    mode_label = "DEMO MODE (placeholder)" if demo_mode else f"GEMINI VLM ({DEFAULT_MODEL})"
+    mode_label = (
+        "DEMO MODE (placeholder)"
+        if demo_mode
+        else f"ANTHROPIC VLM ({get_anthropic_model()})"
+    )
     print(f"Vehicle Counting Web App running at http://localhost:{port} [{mode_label}]")
     try:
         server.serve_forever()

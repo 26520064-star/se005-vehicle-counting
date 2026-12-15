@@ -1,8 +1,8 @@
 """Batch runner for the 3 SE005 sample traffic test cases.
 
 Usage:
-    # With real Gemini API key:
-    $env:GEMINI_API_KEY="YOUR_KEY"
+    # With real Anthropic API key:
+    $env:ANTHROPIC_API_KEY="YOUR_KEY"
     python run_test_cases.py
 
     # Offline pipeline check (placeholder counts):

@@ -227,7 +227,7 @@
 
     <section class="upload-box" id="uploadBox">
       <input type="file" id="imageInput" accept="image/jpeg,image/png,image/webp" />
-      <div style="font-size: 13px; color: var(--muted);">Supported formats: JPG, PNG, WebP (max 8 MB)</div>
+      <div style="font-size: 13px; color: var(--muted);">Supported formats: JPG, PNG, WebP (max 5 MB)</div>
       <div class="preview-wrap" id="previewWrap">
         <img id="previewImg" alt="Traffic photo preview" />
       </div>
@@ -240,7 +240,7 @@
 
     <div class="alert error" id="errorBox"></div>
     <div class="alert demo" id="demoBox">
-      <strong>Demo Mode:</strong> Running with placeholder counts because <code>--demo</code> is enabled. Set <code>GEMINI_API_KEY</code> for real VLM predictions.
+      <strong>Demo Mode:</strong> Running with placeholder counts because <code>--demo</code> is enabled. Set <code>ANTHROPIC_API_KEY</code> for real VLM predictions.
     </div>
 
     <section class="results" id="resultsSection">
@@ -263,7 +263,7 @@
 
     <details>
       <summary>How it works &amp; VLM Prompt (for demo explanation)</summary>
-      <p><strong>Flow:</strong> User uploads 1 traffic photo &rarr; Backend sends image + prompt below to Gemini VLM &rarr; App parses JSON and displays counts.</p>
+      <p><strong>Flow:</strong> User uploads 1 traffic photo &rarr; Backend sends image + prompt below to Anthropic Claude Haiku 5.5 &rarr; App parses JSON and displays counts.</p>
       <pre id="promptBox">Loading prompt...</pre>
     </details>
   </main>
@@ -350,7 +350,11 @@
         carsCount.textContent = data.cars;
         motorcyclesCount.textContent = data.motorcycles;
         totalCount.textContent = data.total;
-        notesBox.textContent = `Model: ${data.model} — ${data.notes}`;
+        const tokenInfo =
+          data.input_tokens != null && data.output_tokens != null
+            ? ` (tokens: ${data.input_tokens} in / ${data.output_tokens} out)`
+            : "";
+        notesBox.textContent = `Model: ${data.model}${tokenInfo} — ${data.notes}`;
         resultsSection.style.display = "block";
 
         if (data.demo_mode) {

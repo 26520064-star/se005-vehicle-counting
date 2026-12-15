@@ -39,11 +39,18 @@ class ValidationAndParsingTests(unittest.TestCase):
 
     def test_parse_vlm_json_clean_and_fenced(self) -> None:
         fenced = '```json\n{"cars": 4, "motorcycles": 7, "notes": "Busy intersection."}\n```'
-        result = app.parse_vlm_json(fenced, model_name="gemini-2.5-flash")
+        result = app.parse_vlm_json(
+            fenced,
+            model_name="claude-haiku-5-5",
+            input_tokens=1100,
+            output_tokens=32,
+        )
         self.assertEqual(result.cars, 4)
         self.assertEqual(result.motorcycles, 7)
         self.assertEqual(result.total, 11)
         self.assertEqual(result.notes, "Busy intersection.")
+        self.assertEqual(result.input_tokens, 1100)
+        self.assertEqual(result.output_tokens, 32)
 
     def test_parse_vlm_json_rejects_negative_or_bool(self) -> None:
         with self.assertRaises(app.AppError):
@@ -52,7 +59,7 @@ class ValidationAndParsingTests(unittest.TestCase):
             app.parse_vlm_json('{"cars": true, "motorcycles": 2}', model_name="m")
 
     def test_missing_api_key_raises_503(self) -> None:
-        old_key = os.environ.pop("GEMINI_API_KEY", None)
+        old_key = os.environ.pop("ANTHROPIC_API_KEY", None)
         old_env_file = app.ENV_FILE
         try:
             app.ENV_FILE = Path("__nonexistent_env_file__")
@@ -63,21 +70,30 @@ class ValidationAndParsingTests(unittest.TestCase):
         finally:
             app.ENV_FILE = old_env_file
             if old_key is not None:
-                os.environ["GEMINI_API_KEY"] = old_key
+                os.environ["ANTHROPIC_API_KEY"] = old_key
 
-    def test_get_gemini_api_key_reads_dotenv(self) -> None:
-        old_key = os.environ.pop("GEMINI_API_KEY", None)
+    def test_get_anthropic_config_reads_dotenv(self) -> None:
+        old_key = os.environ.pop("ANTHROPIC_API_KEY", None)
+        old_model = os.environ.pop("ANTHROPIC_MODEL", None)
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 env_path = Path(tmpdir) / ".env"
-                env_path.write_text('# comment\nGEMINI_API_KEY="AIzaTestKey123"\n', encoding="utf-8")
-                self.assertEqual(app.get_gemini_api_key(env_path), "AIzaTestKey123")
+                env_path.write_text(
+                    '# comment\nANTHROPIC_API_KEY="sk-ant-test-123"\nANTHROPIC_MODEL=claude-haiku-5-5\n',
+                    encoding="utf-8",
+                )
+                self.assertEqual(app.get_anthropic_api_key(env_path), "sk-ant-test-123")
+                self.assertEqual(app.get_anthropic_model(env_path), "claude-haiku-5-5")
 
-                env_path.write_text("GEMINI_API_KEY=PASTE_YOUR_GEMINI_API_KEY_HERE\n", encoding="utf-8")
-                self.assertEqual(app.get_gemini_api_key(env_path), "")
+                env_path.write_text(
+                    "ANTHROPIC_API_KEY=PASTE_YOUR_ANTHROPIC_API_KEY_HERE\n", encoding="utf-8"
+                )
+                self.assertEqual(app.get_anthropic_api_key(env_path), "")
         finally:
             if old_key is not None:
-                os.environ["GEMINI_API_KEY"] = old_key
+                os.environ["ANTHROPIC_API_KEY"] = old_key
+            if old_model is not None:
+                os.environ["ANTHROPIC_MODEL"] = old_model
 
 
 class RouteDispatchTests(unittest.TestCase):
@@ -89,7 +105,9 @@ class RouteDispatchTests(unittest.TestCase):
 
         status, _, health_bytes = app.handle_get_request("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(health_bytes)["status"], "ok")
+        health = json.loads(health_bytes)
+        self.assertEqual(health["status"], "ok")
+        self.assertEqual(health["model"], "claude-haiku-5-5")
 
         status, _, prompt_bytes = app.handle_get_request("/api/prompt")
         self.assertEqual(status, 200)
@@ -107,8 +125,10 @@ class RouteDispatchTests(unittest.TestCase):
                 motorcycles=5,
                 total=8,
                 notes="3 cars and 5 motorcycles detected.",
-                model="test-mock-vlm",
+                model="claude-haiku-5-5",
                 demo_mode=False,
+                input_tokens=1050,
+                output_tokens=28,
             )
 
         payload = json.dumps({"image_base64": SAMPLE_PNG_B64, "mime_type": "image/png"}).encode(
@@ -120,6 +140,8 @@ class RouteDispatchTests(unittest.TestCase):
         self.assertEqual(body["cars"], 3)
         self.assertEqual(body["motorcycles"], 5)
         self.assertEqual(body["total"], 8)
+        self.assertEqual(body["input_tokens"], 1050)
+        self.assertEqual(body["output_tokens"], 28)
 
         demo_counter = app.build_default_counter(demo_mode=True)
         status, demo_bytes = app.handle_post_request("/api/count", payload, demo_counter)
