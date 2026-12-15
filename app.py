@@ -81,11 +81,12 @@ class AppError(Exception):
         self.status_code = status_code
 
 
-def _read_dotenv_value(var_name: str, env_file: Path = ENV_FILE) -> str:
+def _read_dotenv_value(var_name: str, env_file: Path | None = None) -> str:
     """Read a single key from a local .env file if present."""
-    if not env_file.is_file():
+    target = env_file if env_file is not None else ENV_FILE
+    if not target.is_file():
         return ""
-    for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for raw_line in target.read_text(encoding="utf-8", errors="ignore").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -95,7 +96,7 @@ def _read_dotenv_value(var_name: str, env_file: Path = ENV_FILE) -> str:
     return ""
 
 
-def get_anthropic_api_key(env_file: Path = ENV_FILE) -> str:
+def get_anthropic_api_key(env_file: Path | None = None) -> str:
     """Read ANTHROPIC_API_KEY from environment variables or local .env file."""
     key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     if key:
@@ -106,7 +107,7 @@ def get_anthropic_api_key(env_file: Path = ENV_FILE) -> str:
     return ""
 
 
-def get_anthropic_model(env_file: Path = ENV_FILE) -> str:
+def get_anthropic_model(env_file: Path | None = None) -> str:
     """Read ANTHROPIC_MODEL from environment variables, .env, or default."""
     model = os.environ.get("ANTHROPIC_MODEL", "").strip()
     if model:
