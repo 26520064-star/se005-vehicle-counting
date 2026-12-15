@@ -29,9 +29,26 @@ class ValidationAndParsingTests(unittest.TestCase):
         self.assertEqual(raw, SAMPLE_PNG_BYTES)
 
     def test_validate_image_payload_rejects_unsupported_mime(self) -> None:
+        gif_b64 = base64.b64encode(b"GIF89a\x01\x00\x01\x00").decode("ascii")
         with self.assertRaises(app.AppError) as ctx:
-            app.validate_image_payload(SAMPLE_PNG_B64, "image/gif")
+            app.validate_image_payload(gif_b64, "image/gif")
         self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_detect_image_mime_overrides_mismatched_extension(self) -> None:
+        fake_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF"
+        fake_jpeg_b64 = base64.b64encode(fake_jpeg).decode("ascii")
+        seen_mime: list[str] = []
+
+        def capture_counter(image_bytes: bytes, mime_type: str) -> app.CountResult:
+            seen_mime.append(mime_type)
+            return app.CountResult(cars=1, motorcycles=0, total=1, notes="ok", model="m")
+
+        payload = json.dumps({"image_base64": fake_jpeg_b64, "mime_type": "image/webp"}).encode(
+            "utf-8"
+        )
+        status, _ = app.handle_post_request("/api/count", payload, capture_counter)
+        self.assertEqual(status, 200)
+        self.assertEqual(seen_mime, ["image/jpeg"])
 
     def test_validate_image_payload_rejects_invalid_base64(self) -> None:
         with self.assertRaises(app.AppError):

@@ -116,12 +116,19 @@ def get_anthropic_model(env_file: Path | None = None) -> str:
     return dotenv_model or DEFAULT_MODEL
 
 
+def detect_image_mime_type(raw_bytes: bytes, fallback: str = "") -> str:
+    """Detect real image MIME type from binary magic bytes (prevents misnamed file extensions)."""
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    return fallback
+
+
 def validate_image_payload(image_base64: str, mime_type: str) -> bytes:
     """Validate uploaded image mime type, base64 encoding, and byte size."""
-    if mime_type not in ALLOWED_MIME_TYPES:
-        allowed = ", ".join(sorted(ALLOWED_MIME_TYPES))
-        raise AppError(f"Unsupported image type '{mime_type}'. Allowed: {allowed}.")
-
     if not image_base64 or not isinstance(image_base64, str):
         raise AppError("Missing image data. Please upload a traffic photo.")
 
@@ -138,6 +145,11 @@ def validate_image_payload(image_base64: str, mime_type: str) -> bytes:
         raise AppError("Uploaded image is empty.")
     if len(raw_bytes) > MAX_IMAGE_BYTES:
         raise AppError("Image is too large (max 5 MB).")
+
+    detected_mime = detect_image_mime_type(raw_bytes, fallback=mime_type)
+    if detected_mime not in ALLOWED_MIME_TYPES:
+        allowed = ", ".join(sorted(ALLOWED_MIME_TYPES))
+        raise AppError(f"Unsupported image type '{detected_mime}'. Allowed: {allowed}.")
 
     return raw_bytes
 
@@ -206,6 +218,7 @@ def call_anthropic_vlm(
     model: str = DEFAULT_MODEL,
 ) -> CountResult:
     """Call Anthropic Messages API with the traffic image and prompt."""
+    actual_mime = detect_image_mime_type(image_bytes, fallback=mime_type)
     payload = {
         "model": model,
         "max_tokens": 2048,
@@ -217,7 +230,7 @@ def call_anthropic_vlm(
                         "type": "image",
                         "source": {
                             "type": "base64",
-                            "media_type": mime_type,
+                            "media_type": actual_mime,
                             "data": base64.b64encode(image_bytes).decode("ascii"),
                         },
                     },
@@ -381,7 +394,8 @@ def handle_post_request(path: str, raw_body: bytes, counter_fn: CounterFn) -> tu
             payload.get("image_base64", ""),
             payload.get("mime_type", ""),
         )
-        result = counter_fn(image_bytes, payload["mime_type"])
+        actual_mime = detect_image_mime_type(image_bytes, fallback=payload.get("mime_type", ""))
+        result = counter_fn(image_bytes, actual_mime)
     except AppError as exc:
         return (exc.status_code, json.dumps({"error": exc.message}).encode("utf-8"))
 
