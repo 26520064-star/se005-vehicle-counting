@@ -429,7 +429,8 @@ def make_handler(counter_fn: CounterFn) -> type[BaseHTTPRequestHandler]:
             self._write_response(status, "application/json; charset=utf-8", data)
 
         def log_message(self, format: str, *args: Any) -> None:
-            sys.stderr.write(f"[http] {self.address_string()} - {format % args}\n")
+            if sys.stderr is not None:
+                sys.stderr.write(f"[http] {self.address_string()} - {format % args}\n")
 
         def _send_json(self, status: int, body: dict[str, Any]) -> None:
             self._write_response(
@@ -470,11 +471,13 @@ def main() -> None:
         if demo_mode
         else f"ANTHROPIC VLM ({get_anthropic_model()})"
     )
-    print(f"Vehicle Counting Web App running at http://localhost:{port} [{mode_label}]")
+    if sys.stdout is not None:
+        print(f"Vehicle Counting Web App running at http://localhost:{port} [{mode_label}]")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down server...")
+        if sys.stdout is not None:
+            print("\nShutting down server...")
     finally:
         server.server_close()
 

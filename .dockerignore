@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
+*.bat
 .git/
 tests/
 sample_images/
