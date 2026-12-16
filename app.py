@@ -30,16 +30,24 @@ ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
 
 # Prompt shown and explained in the SE005 report & presentation (Slide 3).
-VEHICLE_COUNT_PROMPT = """You are a traffic image analyzer.
-Inspect the provided traffic photo and count ONLY clearly visible vehicles in two categories:
-1. "cars": passenger cars, sedans, SUVs, vans, taxis, and pickup trucks.
-2. "motorcycles": motorcycles, motorbikes, and scooters.
+VEHICLE_COUNT_PROMPT = """You are a precise traffic image analyzer.
+Scan the ENTIRE traffic photo systematically from top-to-bottom and left-to-right across ALL lanes (foreground, middle, background, and partially visible vehicles near the frame edges).
 
-Do NOT count bicycles, pedestrians, buses, or large trucks unless they are pickup trucks/vans.
-If a vehicle is too blurry or far away to identify reliably, exclude it.
+Identify every visible motor vehicle in two categories:
+1. "car_items": list every four-wheeled motor vehicle (sedan, hatchback, SUV, van, taxi, pickup truck, box truck, commercial truck, bus) as a short 2-4 word label like "top-left dark car" or "left white box truck".
+2. "motorcycle_items": list every motorcycle, motorbike, or scooter as a short 2-4 word label.
+
+Do NOT count bicycles, pedestrians, or street furniture. Do NOT double-count the same vehicle.
+If a photo shows overlaid bounding boxes, still inspect the entire image including vehicles with or without boxes.
 
 Return ONLY valid JSON with this exact schema (no markdown fences, no extra text):
-{"cars": <non-negative integer>, "motorcycles": <non-negative integer>, "notes": "<short 1-sentence observation>"}
+{
+  "car_items": ["<short label>", ...],
+  "motorcycle_items": ["<short label>", ...],
+  "cars": <exact length of car_items>,
+  "motorcycles": <exact length of motorcycle_items>,
+  "notes": "<short 1-sentence observation>"
+}
 """
 
 
@@ -186,8 +194,19 @@ def parse_vlm_json(
     if not isinstance(data, dict):
         raise AppError("Model response JSON must be an object.", HTTPStatus.BAD_GATEWAY)
 
-    cars = _parse_non_negative_int(data.get("cars"), "cars")
-    motorcycles = _parse_non_negative_int(data.get("motorcycles"), "motorcycles")
+    car_items = data.get("car_items")
+    motorcycle_items = data.get("motorcycle_items")
+
+    if isinstance(car_items, list):
+        cars = len([item for item in car_items if str(item).strip()])
+    else:
+        cars = _parse_non_negative_int(data.get("cars"), "cars")
+
+    if isinstance(motorcycle_items, list):
+        motorcycles = len([item for item in motorcycle_items if str(item).strip()])
+    else:
+        motorcycles = _parse_non_negative_int(data.get("motorcycles"), "motorcycles")
+
     notes = str(data.get("notes", "")).strip() or "Count completed."
 
     return CountResult(
@@ -221,7 +240,7 @@ def call_anthropic_vlm(
     actual_mime = detect_image_mime_type(image_bytes, fallback=mime_type)
     payload = {
         "model": model,
-        "max_tokens": 2048,
+        "max_tokens": 4096,
         "messages": [
             {
                 "role": "user",

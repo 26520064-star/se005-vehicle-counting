@@ -75,6 +75,21 @@ class ValidationAndParsingTests(unittest.TestCase):
         with self.assertRaises(app.AppError):
             app.parse_vlm_json('{"cars": true, "motorcycles": 2}', model_name="m")
 
+    def test_parse_vlm_json_uses_enumerated_item_lists(self) -> None:
+        raw = json.dumps(
+            {
+                "car_items": ["top-left sedan", "center SUV", "right pickup"],
+                "motorcycle_items": ["left scooter"],
+                "cars": 2,
+                "motorcycles": 1,
+                "notes": "Enumerated 3 cars and 1 motorcycle.",
+            }
+        )
+        result = app.parse_vlm_json(raw, model_name="claude-haiku-5-5")
+        self.assertEqual(result.cars, 3)
+        self.assertEqual(result.motorcycles, 1)
+        self.assertEqual(result.total, 4)
+
     def test_missing_api_key_raises_503(self) -> None:
         old_key = os.environ.pop("ANTHROPIC_API_KEY", None)
         old_env_file = app.ENV_FILE
