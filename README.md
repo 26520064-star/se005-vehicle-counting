@@ -30,16 +30,27 @@ A simple single-screen AI-powered web application that counts **cars** and **mot
 [Web UI displays vehicle counts]
 ```
 
-## 4. Run Locally (Python 3.11+)
+## 4. Run on Any Machine (Quick Start)
 
-### Option A: With real Anthropic API key
-Windows PowerShell:
-```powershell
-$env:ANTHROPIC_API_KEY="YOUR_API_KEY"
-python app.py
+Clone the repository first:
+```bash
+git clone https://github.com/26520064-star/se005-vehicle-counting.git
+cd se005-vehicle-counting
 ```
-*(Or paste `ANTHROPIC_API_KEY=...` into a local `.env` file.)*
-Then open http://localhost:8000
+
+### Option A: Run with Python 3.11+ (Real Anthropic API key)
+- **Windows PowerShell:**
+  ```powershell
+  $env:ANTHROPIC_API_KEY="YOUR_API_KEY"
+  python app.py
+  ```
+- **macOS / Linux:**
+  ```bash
+  export ANTHROPIC_API_KEY="YOUR_API_KEY"
+  python3 app.py
+  ```
+*(Or create a local `.env` file containing `ANTHROPIC_API_KEY=YOUR_API_KEY`.)*  
+Then open http://localhost:8000 (or set `PORT=8080` if port `8000` is already in use).
 
 ### Option B: Quick UI test without API key (Demo Mode)
 ```powershell
@@ -64,7 +75,11 @@ Or run in Demo Mode inside Docker:
 docker run --rm -p 8000:8000 -e DEMO_MODE=1 vehicle-counting-app
 ```
 
-## 6. Run Unit Tests & 3 Sample Test Cases
+## 6. Access from Another Device (Optional)
+- **Same Wi-Fi / LAN:** Run with `HOST=0.0.0.0` (the default in `app.py` and Docker), find the host machine's IPv4 address (`ipconfig` on Windows / `ifconfig` on macOS/Linux), allow the port through the firewall, and open `http://<HOST_IP>:8000` from another laptop or phone on the same Wi-Fi.
+- **Public URL (Render Free Docker Deploy):** Connect this GitHub repo at https://render.com -> **New Web Service** -> Runtime **Docker** -> add Environment Variables `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL=claude-haiku-5-5` -> Deploy.
+
+## 7. Run Unit Tests & 3 Sample Test Cases
 ```powershell
 python -m unittest discover -s tests -v
 ```
