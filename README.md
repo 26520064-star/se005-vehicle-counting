@@ -2,6 +2,13 @@
 
 A simple single-screen AI-powered web application that counts **cars** and **motorcycles** from a single traffic photo.
 
+## Team Members
+| No. | Full Name | Student ID |
+| :--- | :--- | :--- |
+| 1 | Nguyễn Đức Bảo Anh | 26520064 |
+| 2 | Trương Triều Lợi | 26521127 |
+| 3 | Nguyễn Minh Thông | 26521956 |
+
 ## 1. Problem & Intended User
 - **Problem:** Manually counting vehicles from traffic camera snapshots or street photos is slow and error-prone.
 - **Intended User:** Traffic monitors, students, or urban planners who want a quick vehicle count from one uploaded traffic photo.
@@ -9,8 +16,8 @@ A simple single-screen AI-powered web application that counts **cars** and **mot
 ## 2. Input, Model (Prompt), and Output
 - **Input:** One traffic photo (`.jpg`, `.png`, or `.webp`, max 5 MB).
 - **Model:** Pretrained Vision-Language Model (Anthropic Claude Messages API, default `claude-haiku-5-5`).
-- **Prompt Instruction:** Instructs the VLM to act as a traffic image analyzer, count only clearly visible `cars` (sedans, SUVs, vans, taxis, pickup trucks) and `motorcycles` (motorbikes, scooters), ignore pedestrians/bicycles/large buses, and return strict JSON:
-  `{"cars": <int>, "motorcycles": <int>, "notes": "<1-sentence observation>"}`.
+- **Prompt Instruction:** Instructs the VLM to scan the photo systematically top-to-bottom and left-to-right across all lanes, enumerate every visible four-wheeled motor vehicle (`car_items`) and two-wheeled motor vehicle (`motorcycle_items`), exclude bicycles/pedestrians, and return strict JSON:
+  `{"car_items": [...], "motorcycle_items": [...], "cars": <int>, "motorcycles": <int>, "notes": "<1-sentence observation>"}`.
 - **Output:** Number of cars, number of motorcycles, total vehicles, and a brief observation note.
 
 ## 3. Flow
